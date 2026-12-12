@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>NgBlays - Link Extractor · Options</title>
+    <link rel="stylesheet" href="../ui/theme.css" />
+    <style>
+      .layout {
+        display: flex;
+        min-height: 100vh;
+      }
+      nav {
+        width: 200px;
+        flex-shrink: 0;
+        padding: 20px 0;
+        border-right: 1px solid var(--border);
+        background: var(--bg-raised);
+      }
+      nav .brand {
+        padding: 0 20px 16px;
+        font-weight: 600;
+      }
+      nav a {
+        display: block;
+        padding: 6px 20px;
+        color: var(--text-dim);
+        text-decoration: none;
+        border-left: 2px solid transparent;
+      }
+      nav a:hover {
+        color: var(--text);
+        background: var(--bg-hover);
+      }
+      nav a.active {
+        color: var(--text);
+        border-left-color: var(--accent);
+      }
+      main {
+        flex: 1;
+        padding: 20px 32px;
+        max-width: 1100px;
+        min-width: 0;
+      }
+      main h2 {
+        font-size: 16px;
+        margin-bottom: 16px;
+      }
+      main h3 {
+        font-size: 13px;
+        margin: 20px 0 6px;
+      }
+      .wrap {
+        flex-wrap: wrap;
+      }
+      .small {
+        font-size: 11.5px;
+      }
+      .nowrap {
+        white-space: nowrap;
+      }
+      .ellipsis {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .filters-bar,
+      .actions-bar {
+        margin: 12px 0 8px;
+        gap: 8px;
+      }
+      .filters-bar input[type="search"] {
+        flex: 1;
+        min-width: 220px;
+      }
+      table.history-table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+      }
+      table.history-table th {
+        text-align: left;
+        color: var(--text-dim);
+        font-weight: 500;
+        border-bottom: 1px solid var(--border);
+        padding: 4px 6px;
+      }
+      table.history-table td {
+        border-bottom: 1px solid var(--border);
+        padding: 4px 6px;
+        vertical-align: top;
+      }
+      table.history-table th:nth-child(1) { width: 28px; }
+      table.history-table th:nth-child(2) { width: 80px; }
+      table.history-table th:nth-child(4) { width: 90px; }
+      table.history-table th:nth-child(5) { width: 80px; }
+      table.history-table th:nth-child(6) { width: 90px; }
+      table.history-table th:nth-child(7) { width: 110px; }
+      table.history-table tr.selected td {
+        background: var(--bg-hover);
+      }
+      table.history-table button.icon {
+        padding: 0 6px;
+      }
+      .status {
+        font-size: 11px;
+        padding: 0 5px;
+        border-radius: 3px;
+        border: 1px solid currentColor;
+      }
+      .st-sent { color: var(--ok); }
+      .st-pending { color: var(--accent); }
+      .st-bad { color: var(--error); }
+      .st-dim { color: var(--text-dim); }
+      table.matrix td.left { text-align: left; width: auto; }
+      pre.logview {
+        font: 12px/1.5 ui-monospace, Consolas, monospace;
+        background: var(--bg-raised);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 8px 10px;
+        max-height: 70vh;
+        overflow: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .lv-error { color: var(--error); }
+      .lv-warn { color: #d2a45c; }
+      .lv-debug { color: var(--text-dim); }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script src="options.js"></script>
+  </body>
+</html>

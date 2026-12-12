@@ -1,0 +1,22 @@
+# Publie une release (CRX signé) quand la version de package.json dépasse la dernière release.
+# Pour publier : augmenter "version" dans package.json, commit, push sur main.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ze-pharaon237/edge-catalogue/.github/workflows/release-extension.yml@main
+    with:
+      node-version: "26"
+      build: npm ci && npm run build
+      directory: dist
+    secrets:
+      CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
+      CATALOGUE_TOKEN: ${{ secrets.CATALOGUE_TOKEN }}

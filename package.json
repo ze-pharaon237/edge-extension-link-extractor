@@ -1,0 +1,21 @@
+{
+  "name": "ngblays-link-extractor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "NgBlays - Link Extractor: Edge extension that captures direct download links and sends them to the downloader.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vitest run && node build.mjs"
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

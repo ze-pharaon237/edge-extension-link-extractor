@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>NgBlays</title>
+    <link rel="stylesheet" href="../ui/theme.css" />
+    <link rel="stylesheet" href="../ui/popup.css" />
+    <style>
+      html,
+      body {
+        overflow-x: hidden;
+      }
+      body {
+        padding: 8px 12px;
+      }
+      .asks {
+        margin-bottom: 8px;
+      }
+      ul.feed {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      ul.feed li {
+        min-width: 0;
+        padding: 5px 8px;
+        border-left: 3px solid var(--text-dim);
+        background: var(--bg-raised);
+        border-radius: 0 var(--radius) var(--radius) 0;
+      }
+      .feed-sent,
+      .feed-captured {
+        border-left-color: var(--ok) !important;
+      }
+      .feed-waiting,
+      .feed-ask {
+        border-left-color: var(--accent) !important;
+      }
+      .feed-rejected {
+        border-left-color: var(--error) !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script src="window.js"></script>
+  </body>
+</html>
