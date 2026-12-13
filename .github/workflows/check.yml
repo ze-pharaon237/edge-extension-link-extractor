@@ -1,0 +1,17 @@
+# Contrôle des PR vers main : voir VERSIONING.md.
+name: Contrôle
+
+on:
+  pull_request:
+    branches: [main]
+    # labeled / unlabeled : relancé quand on ajoute ou retire le label « sans-release »
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    uses: ze-pharaon237/edge-catalogue/.github/workflows/check-version.yml@main
+    with:
+      version-file: package.json

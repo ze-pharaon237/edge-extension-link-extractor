@@ -1,5 +1,5 @@
 # Publie une release (CRX signé) quand la version de package.json dépasse la dernière release.
-# Pour publier : augmenter "version" dans package.json, commit, push sur main.
+# Pour publier : voir VERSIONING.md (version augmentée dans la PR, release au merge sur main).
 name: Release
 
 on:

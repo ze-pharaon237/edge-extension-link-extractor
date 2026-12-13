@@ -1,7 +1,6 @@
 {
   "manifest_version": 3,
   "name": "NgBlays - Link Extractor",
-  "version": "0.0.0",
   "update_url": "https://ze-pharaon237.github.io/edge-catalogue/update.xml",
   "description": "Captures direct download links and sends them to the local downloader.",
   "minimum_chrome_version": "120",
