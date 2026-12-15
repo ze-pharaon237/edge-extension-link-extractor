@@ -5,13 +5,13 @@ import { useEffect, useState } from "preact/hooks";
 import { ago, formatSize } from "../shared/format";
 import { watchHistory, type HistoryEntry, type HistoryStatus } from "../shared/history";
 import { createLogger, keepLog } from "../shared/log";
-import { DOWNLOADER_STATE_KEY, send, type DownloaderState, type DownloadsView, type SendResult } from "../shared/messages";
+import { DOWNLOADER_STATE_KEY, send, type DownloaderState, type SendResult } from "../shared/messages";
 import type { Settings } from "../shared/settings";
 import { getModuleSettings, moduleOfPage } from "../modules";
 import { useSettings } from "../ui/useSettings";
-import { Asks, usePendingAsks } from "../ui/asks";
+import { Asks, FixAsk, FixBanner, usePendingAsks, usePendingFix } from "../ui/asks";
 import { useSession, useTick } from "../ui/hooks";
-import { Progress, stateBadge, useDownloads } from "../ui/downloads";
+import { ActionFlag, entryNote, Progress, stateBadge, UpdateLink, useLive, type LiveView } from "../ui/downloads";
 
 keepLog("popup");
 
@@ -263,11 +263,11 @@ function ManualSend() {
 }
 
 // --- last links -------------------------------------------------------------------------------
-function Entry({ e, view }: { e: HistoryEntry; view: DownloadsView | null }) {
+function Entry({ e, view }: { e: HistoryEntry; view: LiveView }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const st = stateBadge(e, view);
-  const detail = [e.module !== "default" ? e.module : null, formatSize(e.size), ago(e.createdAt), e.apiStatus ?? e.lastError]
+  const detail = [e.module !== "default" ? e.module : null, formatSize(e.size), ago(e.createdAt), entryNote(e)]
     .filter(Boolean)
     .join(" · ");
 
@@ -288,6 +288,7 @@ function Entry({ e, view }: { e: HistoryEntry; view: DownloadsView | null }) {
     <li>
       <div class="row">
         <span class={`status ${st.cls}`}>{st.label}</span>
+        <ActionFlag e={e} view={view} />
         <span class="grow ellipsis" title={e.url}>
           {e.fileName ?? e.url}
         </span>
@@ -301,19 +302,20 @@ function Entry({ e, view }: { e: HistoryEntry; view: DownloadsView | null }) {
           ×
         </button>
       </div>
-      <div class="dim small ellipsis" title={e.lastError ?? ""}>
+      <div class="dim small ellipsis" title={entryNote(e) ?? ""}>
         {detail}
       </div>
       <Progress e={e} view={view} />
+      <UpdateLink e={e} />
       {error ? <div class="error small">{error}</div> : null}
     </li>
   );
 }
 
-function Recent({ list }: { list: HistoryEntry[] }) {
+function Recent({ list, s }: { list: HistoryEntry[]; s: Settings }) {
   useTick(10000);
   const recent = list.slice(0, RECENT);
-  const view = useDownloads(recent); // live progress while the popup is open
+  const view = useLive(recent, s); // live progress while the popup is open
   return (
     <section>
       <h2>Last links</h2>
@@ -335,6 +337,7 @@ function Popup() {
   const [s, update] = useSettings();
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const asks = usePendingAsks();
+  const fix = usePendingFix();
   useEffect(() => watchHistory(setHistory), []);
   if (!s) return <p class="dim">Loading…</p>;
   const pending = history.filter((e) => e.status === "pending").length;
@@ -342,10 +345,12 @@ function Popup() {
     <>
       <Header s={s} update={update} />
       <Asks list={asks ?? []} />
+      <FixAsk q={fix} />
+      <FixBanner history={history} />
       <Downloader pending={pending} />
       <CurrentSite s={s} update={update} />
       <ManualSend />
-      <Recent list={history} />
+      <Recent list={history} s={s} />
     </>
   );
 }

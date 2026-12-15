@@ -1,6 +1,6 @@
 // History writes (service worker only). One queue: no lost update between concurrent captures.
 import { createLogger } from "../shared/log";
-import { HISTORY_KEY, readHistory, type HistoryEntry, type NewLink } from "../shared/history";
+import { HISTORY_KEY, readHistory, type DlState, type HistoryEntry, type NewLink } from "../shared/history";
 import { createQueue, loadSettings } from "../shared/storage";
 
 const log = createLogger("history");
@@ -27,14 +27,15 @@ async function write(list: HistoryEntry[]): Promise<void> {
 }
 
 /**
- * Adds a link as "pending", unless the exact same URL is already in the history (ADR-008).
+ * Adds a link as "pending", unless the exact same URL is already in the history (ADR-008),
+ * also as a replaced dead link.
  * Returns the entry, and whether it was a duplicate (then the existing entry is returned).
  * With `force`, the old entry of this URL is replaced ("Send anyway").
  */
 export function addLink(link: NewLink, force = false): Promise<{ entry: HistoryEntry; duplicate: boolean }> {
   return queue(async () => {
     let list = await readHistory();
-    const existing = list.find((e) => e.url === link.url);
+    const existing = list.find((e) => e.url === link.url || e.previousUrls?.includes(link.url));
     if (existing && !force) return { entry: existing, duplicate: true };
     if (existing) list = list.filter((e) => e.url !== link.url);
     const entry: HistoryEntry = {
@@ -74,6 +75,33 @@ export function deleteEntries(ids: string[]): Promise<number> {
     const kept = list.filter((e) => !remove.has(e.id));
     await write(kept);
     return list.length - kept.length;
+  });
+}
+
+/** The URL is in the history (also as a replaced dead link) */
+export async function isKnownUrl(url: string): Promise<boolean> {
+  return (await readHistory()).some((e) => e.url === url || e.previousUrls?.includes(url));
+}
+
+/**
+ * v2: entries sent to the old downloader have no download id, so they can't be followed.
+ * Their old state becomes a final one. Returns how many were changed.
+ */
+export function migrateHistory(): Promise<number> {
+  const OLD: Record<string, DlState> = { finished: "done", failed: "error" };
+  return queue(async () => {
+    const list = await readHistory();
+    let n = 0;
+    for (const e of list) {
+      if (e.dlId || !e.dlState || e.dlState === "done" || e.dlState === "error" || e.dlState === "removed") continue;
+      e.dlState = OLD[e.dlState] ?? "removed";
+      n++;
+    }
+    if (n) {
+      await write(list);
+      log.info(`history: ${n} entr${n === 1 ? "y" : "ies"} sent to the old downloader, no longer followed`);
+    }
+    return n;
   });
 }
 

@@ -1,6 +1,7 @@
-// Downloader API client + sending of the queue (= pending history entries).
-// API contract: PLAN §6. No state in memory: the queue is in storage, retries use chrome.alarms.
+// Sending of the queue (= pending history entries) to the downloader (API 0.7, src/shared/api.ts).
+// No state in memory: the queue is in storage, retries use chrome.alarms.
 import { createLogger } from "../shared/log";
+import { httpError, hostPattern, request, TIMEOUT_MS } from "../shared/api";
 import type { HistoryEntry } from "../shared/history";
 import { DOWNLOADER_STATE_KEY, type DownloaderState, type FlushResult } from "../shared/messages";
 import type { Settings } from "../shared/settings";
@@ -9,50 +10,27 @@ import { updateBadge } from "./badge";
 import { pendingEntries, updateEntries } from "./history";
 import { notifyOutcomes, type Outcome } from "./notify";
 import { followDownloads } from "./tracker";
-import type { DlState } from "../shared/history";
 
 const log = createLogger("delivery");
 const flushQueue = createQueue(); // one flush at a time; a flush asked meanwhile runs right after
 
 export const RETRY_ALARM = "retry-pending";
-const TIMEOUT_MS = 10_000;
 const BATCH = 1000; // API limit per request
-/** First download state, from the answer to POST /links */
-const FIRST_DL_STATE: Record<string, DlState> = {
-  added: "queued",
-  already_queued: "queued",
-  already_done: "finished",
-  failed: "failed",
-};
-/** API statuses meaning "the downloader has this link" */
-const DELIVERED = new Set(["added", "already_queued", "already_done", "failed"]);
-const API_STATUS_TEXT: Record<string, string> = {
-  added: "Added to the download queue",
-  already_queued: "Already in the download queue",
-  already_done: "Already downloaded",
-  failed: "In the downloader's failed list",
-};
 
-interface ApiResult {
-  url: string;
-  status: string;
-  file?: string;
-  reason?: string;
-}
-
-/** Match pattern of the downloader's host (match patterns can't hold a port) */
-function hostPattern(url: string): string {
-  const u = new URL(url);
-  return `${u.protocol}//${u.hostname}/*`;
+/** Result of starting one link: its download id, a refusal (invalid link) or an error (retry later) */
+interface Started {
+  id?: string;
+  rejected?: string;
+  error?: string;
 }
 
 /** Readable reason for a failed fetch */
 export async function describe(e: unknown, s: Settings): Promise<string> {
   if (e instanceof DOMException && e.name === "TimeoutError") return `no answer after ${TIMEOUT_MS / 1000} s`;
   if (e instanceof TypeError) {
-    // The downloader doesn't answer CORS preflights: without the host permission, JSON POSTs are blocked
+    // The downloader doesn't answer CORS preflights: without the host permission, its requests are blocked
     const pattern = hostPattern(s.downloader.url);
-    if (!(await chrome.permissions.contains({ origins: [pattern] }))) {
+    if (pattern && !(await chrome.permissions.contains({ origins: [pattern] }))) {
       return `blocked: no access to ${pattern} (Options → Downloader → Grant)`;
     }
     return "unreachable (downloader stopped or wrong URL)";
@@ -60,33 +38,51 @@ export async function describe(e: unknown, s: Settings): Promise<string> {
   return e instanceof Error ? e.message : String(e);
 }
 
-export async function request(s: Settings, method: "GET" | "POST", path: string, body?: unknown) {
-  const headers: Record<string, string> = { accept: "application/json" };
-  if (body !== undefined) headers["content-type"] = "application/json";
-  if (s.downloader.token) headers.authorization = `Bearer ${s.downloader.token}`;
-  const res = await fetch(s.downloader.url + path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  let json: any = null;
-  try {
-    json = await res.json();
-  } catch {
-    // not JSON: handled by the callers through the status
-  }
-  return { status: res.status, json };
+/** Options sent with each link: only those set (0 = the downloader's own setting) */
+function startOptions(s: Settings): { connections?: number; parts?: number } {
+  return {
+    ...(s.downloader.connections ? { connections: s.downloader.connections } : {}),
+    ...(s.downloader.parts ? { parts: s.downloader.parts } : {}),
+  };
 }
 
-export function httpError(status: number, json: any): string {
-  const detail = json?.error ?? json?.detail ?? "";
-  const hint: Record<number, string> = {
-    401: "token missing or wrong",
-    413: "request too large",
-    415: "wrong content type",
-  };
-  return `HTTP ${status}${hint[status] ? ` (${hint[status]})` : ""}${detail ? `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}` : ""}`;
+/** POST /api/downloads: one link */
+async function startOne(s: Settings, url: string): Promise<Started> {
+  try {
+    const { status, json } = await request(s, "POST", "/api/downloads", { url, ...startOptions(s) });
+    if (status === 202 && typeof json?.id === "string") return { id: json.id };
+    if (status === 400) return { rejected: json?.detail ?? httpError(status, json) };
+    return { error: httpError(status, json) };
+  } catch (e) {
+    return { error: await describe(e, s) };
+  }
+}
+
+/**
+ * POST /api/downloads/batch. All or nothing: one invalid link refuses the whole batch (400,
+ * nothing started), then each link is sent alone so only the bad ones are rejected. The
+ * downloader only checks for http(s), which the capture already does: this should be rare.
+ */
+async function startBatch(s: Settings, urls: string[]): Promise<Started[]> {
+  if (urls.length === 1) return [await startOne(s, urls[0])];
+  try {
+    const { status, json } = await request(s, "POST", "/api/downloads/batch", { urls, ...startOptions(s) });
+    if (status === 202 && Array.isArray(json?.ids)) {
+      if (json.ids.length !== urls.length) log.warn(`${json.ids.length} ids for ${urls.length} links`);
+      return urls.map((_, j) => (typeof json.ids[j] === "string" ? { id: json.ids[j] } : { error: "no download id for this link" }));
+    }
+    if (status !== 400) {
+      const error = httpError(status, json);
+      return urls.map(() => ({ error }));
+    }
+    log.warn(`batch refused (${json?.detail ?? "HTTP 400"}): sending the ${urls.length} links one by one`);
+  } catch (e) {
+    const error = await describe(e, s);
+    return urls.map(() => ({ error }));
+  }
+  const out: Started[] = [];
+  for (const url of urls) out.push(await startOne(s, url));
+  return out;
 }
 
 export async function getDownloaderState(): Promise<DownloaderState | null> {
@@ -94,14 +90,22 @@ export async function getDownloaderState(): Promise<DownloaderState | null> {
   return (data[DOWNLOADER_STATE_KEY] as DownloaderState | undefined) ?? null;
 }
 
-/** GET /health; the result is kept in storage.session (shown by the popup and the options). */
+/**
+ * GET /api/health (no token), then the token: an unknown download id answers 404 when the token
+ * is accepted, 401 when it isn't (cheaper than listing). Kept in storage.session (popup, options).
+ */
 export async function checkDownloader(): Promise<DownloaderState> {
   const s = await loadSettings();
   const state: DownloaderState = { ok: false, url: s.downloader.url, checkedAt: Date.now(), error: null };
   try {
-    const { status, json } = await request(s, "GET", "/health");
-    state.ok = status === 200 && json?.ok === true;
-    if (!state.ok) state.error = status === 200 ? "unexpected answer to /health" : httpError(status, json);
+    const health = await request(s, "GET", "/api/health");
+    if (health.status !== 200 || health.json?.status !== "ok") {
+      state.error = health.status === 200 ? "unexpected answer to /api/health (old downloader?)" : httpError(health.status, health.json);
+    } else {
+      const auth = await request(s, "GET", "/api/downloads/token-check");
+      state.ok = auth.status !== 401;
+      if (!state.ok) state.error = `token ${s.downloader.token ? "refused" : "missing"} (Options → Downloader → Token)`;
+    }
   } catch (e) {
     state.error = await describe(e, s);
   }
@@ -167,41 +171,34 @@ export function flush(reason: string): Promise<FlushResult> {
     const outcomes: Outcome[] = [];
     for (let i = 0; i < pending.length; i += BATCH) {
       const chunk = pending.slice(i, i + BATCH);
-      let results: ApiResult[] | null = null;
-      try {
-        const { status, json } = await request(s, "POST", "/links", { urls: chunk.map((e) => e.url) });
-        if (Array.isArray(json?.results)) results = json.results;
-        else result.error = httpError(status, json);
-      } catch (e) {
-        result.error = await describe(e, s);
-      }
-
-      // One result per link, in the order of the request (PLAN §6); by URL if the count differs
-      const byUrl = new Map((results ?? []).map((r) => [r.url, r]));
-      const sameOrder = results?.length === chunk.length;
-      if (results && !sameOrder) log.warn(`${results.length} results for ${chunk.length} links: matching them by URL`);
+      const results = await startBatch(s, chunk.map((e) => e.url));
       for (const [j, e] of chunk.entries()) {
-        const r = sameOrder ? results![j] : byUrl.get(e.url);
-        if (r && DELIVERED.has(r.status)) {
+        const r = results[j];
+        if (r.id) {
           changes.set(e.id, {
             status: "sent",
-            apiStatus: r.status,
+            apiStatus: null,
             sentAt: Date.now(),
             attempts: e.attempts + 1,
             lastError: null,
-            dlState: FIRST_DL_STATE[r.status],
+            dlId: r.id,
+            dlState: "queued",
+            dlError: null,
+            dlErrorKind: null,
+            dlNotice: null,
+            dlCheckedAt: Date.now(),
           });
           result.sent++;
-          log.info(`sent: ${e.fileName ?? e.url} (${r.status})`);
-          outcomes.push({ entry: e, kind: "sent", detail: API_STATUS_TEXT[r.status] + (r.file ? `: ${r.file}` : "") });
-        } else if (r) {
-          const why = r.reason || r.status;
-          changes.set(e.id, { status: "rejected", apiStatus: r.status, attempts: e.attempts + 1, lastError: why });
+          log.info(`sent: ${e.fileName ?? e.url} (download ${r.id})`);
+          outcomes.push({ entry: e, kind: "sent", detail: "Started in the downloader" });
+        } else if (r.rejected) {
+          changes.set(e.id, { status: "rejected", attempts: e.attempts + 1, lastError: r.rejected });
           result.rejected++;
-          log.warn(`rejected by the downloader: ${e.url} (${why})`);
-          outcomes.push({ entry: e, kind: "rejected", detail: why });
+          log.warn(`rejected by the downloader: ${e.url} (${r.rejected})`);
+          outcomes.push({ entry: e, kind: "rejected", detail: r.rejected });
         } else {
-          const why = result.error ?? "no result for this link";
+          const why = r.error ?? "no answer for this link";
+          result.error ??= why;
           changes.set(e.id, { attempts: e.attempts + 1, lastError: why });
           log.warn(`still pending: ${e.fileName ?? e.url} (${why})`);
           outcomes.push({ entry: e, kind: "pending", detail: `${why}. ${retryNote}` });

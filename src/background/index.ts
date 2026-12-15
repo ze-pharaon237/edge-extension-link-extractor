@@ -7,7 +7,8 @@ import { loadSettings, onSettingsChanged, saveSettings } from "../shared/storage
 import { initAsk, resolveAsk } from "./ask";
 import { updateBadge } from "./badge";
 import { captureLink, initCapture, sendManual } from "./capture";
-import { deleteEntries, findEntry } from "./history";
+import { deleteEntries, findEntry, migrateHistory } from "./history";
+import { cancelFix, initFix, resolveFix, startFix } from "./fix";
 import { initNotifications } from "./notify";
 import { checkDownloader, flush, refreshRetryAlarm, RETRY_ALARM } from "./delivery";
 import { initTabs, notePage, openLinks, syncContentScripts } from "./tabs";
@@ -30,6 +31,7 @@ onSettingsChanged((s) => {
   setLogLevel(s.logLevel);
   log.debug("settings changed");
   refreshRetryAlarm(s).catch((e) => log.error("could not update the retry alarm:", e));
+  followDownloads("settings changed").catch((e) => log.error("download tracking failed:", e));
   syncContentScripts(s, "settings changed").catch((e) => log.error("content script registration failed:", e));
 });
 
@@ -43,6 +45,7 @@ async function migrateStoredSettings(): Promise<void> {
 chrome.runtime.onInstalled.addListener((details) => {
   log.info(`onInstalled: ${details.reason}`, details.previousVersion ? `(from v${details.previousVersion})` : "");
   migrateStoredSettings()
+    .then(() => migrateHistory())
     .then(() => flush("extension installed/updated"))
     .catch((e) => log.error("start-up tasks failed:", e));
 });
@@ -50,6 +53,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 chrome.runtime.onStartup.addListener(() => {
   log.info("onStartup: browser started");
   flush("browser started").catch((e) => log.error("flush failed:", e));
+  followDownloads("browser started").catch((e) => log.error("download tracking failed:", e));
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -68,10 +72,14 @@ initTabs();
 initCapture();
 initNotifications({
   sendAnyway: async (link) => {
-    await captureLink(link, true);
+    await captureLink(link, true, false, true);
   },
   askChoice: resolveAsk,
+  fixChoice: resolveFix,
 });
+initFix(async (link) => {
+  await captureLink(link, false, false, true);
+}).catch((e) => log.error("could not restore the dead link question:", e));
 initAsk(async (link) => {
   await captureLink(link);
 }).catch((e) => log.error("could not restore the pending questions:", e));
@@ -107,13 +115,22 @@ const handlers: { [T in MessageType]: (req: Request<T>, sender: chrome.runtime.M
     if (!e) throw new Error("entry not found (deleted?)");
     const { url, fileName, size, mime, module, sourcePage, incognito, origin } = e;
     log.info(`history: send again ${fileName ?? url}`);
-    return captureLink({ url, fileName, size, mime, module, sourcePage, incognito, origin }, true);
+    return captureLink({ url, fileName, size, mime, module, sourcePage, incognito, origin }, true, false, true);
   },
   "feed:sendAnyway": async (req) => {
     await sendAnywayFromFeed(req.id);
     return {};
   },
-  "downloads:poll": async () => ({ followed: await followDownloads("page", true) }),
+  "downloads:poll": async (req) => ({ followed: await followDownloads("page saw a change", req.ids) }),
+  "fix:start": (req) => startFix(req.id),
+  "fix:cancel": async () => {
+    await cancelFix();
+    return {};
+  },
+  "fix:answer": async (req) => {
+    await resolveFix(req.id, req.choice, "page");
+    return {};
+  },
   "pick:apply": async (req) => {
     await applyPick(req.id, req.urls, req.action);
     return {};

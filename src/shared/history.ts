@@ -10,12 +10,28 @@ export type HistoryStatus = "pending" | "sent" | "rejected" | "ignored" | "error
 export type HistoryOrigin = "download" | "manual" | "context-menu";
 
 /**
- * Where the downloader is with a sent link (ADR-039), from GET /links. Absent on entries
- * sent before this existed. queued/downloading/assembling/postponed are followed; the others
- * are final. "finished" = no longer in the downloader's queue (it removes finished links).
+ * State of a sent link in the downloader, as the downloader names it (API 0.7), plus
+ * "removed" (no longer in the downloader's list). Followed until "done" or "removed".
  */
-export type DlState = "queued" | "downloading" | "assembling" | "postponed" | "finished" | "failed" | "ignored";
-export const DL_ACTIVE: DlState[] = ["queued", "downloading", "assembling", "postponed"];
+export const DL_STATES = [
+  "queued",
+  "probing",
+  "checking",
+  "downloading",
+  "verifying",
+  "moving",
+  "paused",
+  "exists",
+  "error",
+  "done",
+  "removed",
+] as const;
+export type DlState = (typeof DL_STATES)[number];
+/** The downloader works on it: followed at the normal interval */
+export const DL_MOVING: DlState[] = ["queued", "probing", "checking", "downloading", "verifying", "moving"];
+/** No longer followed */
+export const DL_FINAL: DlState[] = ["done", "removed"];
+export type DlErrorKind = "link" | "network" | "disk";
 
 export interface HistoryEntry {
   id: string;
@@ -29,12 +45,43 @@ export interface HistoryEntry {
   origin: HistoryOrigin;
   createdAt: number;
   status: HistoryStatus;
-  /** Status returned by the downloader for this link (added, already_queued…) */
+  /** Old downloader's answer (added, already_queued…): only on entries sent before v2 */
   apiStatus: string | null;
   attempts: number;
   lastError: string | null;
   sentAt: number | null;
+  /** Download id in the downloader, once sent */
+  dlId?: string;
   dlState?: DlState;
+  /** Downloader's error text and kind (state "error") */
+  dlError?: string | null;
+  dlErrorKind?: DlErrorKind | null;
+  /** Downloader's information (e.g. "Déjà présent : 2.02 Go…" in state "exists") */
+  dlNotice?: string | null;
+  /** Last time the worker read this download's state */
+  dlCheckedAt?: number;
+  /** Dead links replaced by a new one (still count as "already captured") */
+  previousUrls?: string[];
+}
+
+/** Sent and still followed in the downloader */
+export function isFollowed(e: HistoryEntry): boolean {
+  return e.status === "sent" && !!e.dlId && !!e.dlState && !DL_FINAL.includes(e.dlState);
+}
+
+/** Dead link: the downloader stopped on a link or network error (a dead fetchio link answers 502) */
+export function isDeadLink(e: HistoryEntry): boolean {
+  return isFollowed(e) && e.dlState === "error" && (e.dlErrorKind === "link" || e.dlErrorKind === "network");
+}
+
+/** What has to be done by hand in the downloader for this link, or null */
+export function actionNeeded(e: HistoryEntry, state: DlState | undefined = e.dlState): string | null {
+  if (e.status !== "sent" || !e.dlId) return null;
+  if (state === "exists") return `File already there: choose in the downloader${e.dlNotice ? ` (${e.dlNotice})` : ""}`;
+  if (state === "paused") return "Paused in the downloader";
+  if (state === "error" && e.dlErrorKind === "disk") return `Disk error: fix it in the downloader${e.dlError ? ` (${e.dlError})` : ""}`;
+  if (state === "error") return `Dead link${e.dlError ? ` (${e.dlError})` : ""}: update it with a new link`;
+  return null;
 }
 
 /** A link about to be added to the history */

@@ -1,37 +1,40 @@
 // "History" section: settings, then the full list with filters, actions and export (PLAN §4.8).
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { ago, formatSize } from "../shared/format";
-import { DL_ACTIVE, watchHistory, type HistoryEntry, type HistoryStatus } from "../shared/history";
+import { actionNeeded, isFollowed, watchHistory, type HistoryEntry, type HistoryStatus } from "../shared/history";
 import { createLogger } from "../shared/log";
 import { send } from "../shared/messages";
 import { LIMITS } from "../shared/settings";
 import { MODULES } from "../modules";
 import { Field, NumberInput, Toggle } from "../ui/components";
 import { download } from "./files";
-import { Progress, stateBadge, useDownloads } from "../ui/downloads";
+import { ActionFlag, entryNote, Progress, stateBadge, UpdateLink, useLive } from "../ui/downloads";
+import { useSettings } from "../ui/useSettings";
 import type { SectionProps } from "./sections";
 
 const log = createLogger("options");
 const PAGE = 100;
 
 /** State filter: history status, or download state once sent (prefix "dl:") */
-type StateFilter = "" | HistoryStatus | "dl:active" | "dl:finished" | "dl:failed";
+type StateFilter = "" | HistoryStatus | "dl:active" | "dl:action" | "dl:done" | "dl:removed";
 const STATUSES: { value: StateFilter; label: string }[] = [
   { value: "", label: "Any state" },
   { value: "pending", label: "Waiting to be sent" },
   { value: "sent", label: "Sent" },
   { value: "dl:active", label: "· in the downloader" },
-  { value: "dl:finished", label: "· downloaded" },
-  { value: "dl:failed", label: "· failed / ignored" },
+  { value: "dl:action", label: "· action needed" },
+  { value: "dl:done", label: "· downloaded" },
+  { value: "dl:removed", label: "· removed from the downloader" },
   { value: "rejected", label: "Rejected" },
   { value: "error", label: "Error" },
 ];
 
 function matchState(e: HistoryEntry, f: StateFilter): boolean {
   if (!f) return true;
-  if (f === "dl:active") return e.status === "sent" && !!e.dlState && DL_ACTIVE.includes(e.dlState);
-  if (f === "dl:finished") return e.dlState === "finished";
-  if (f === "dl:failed") return e.dlState === "failed" || e.dlState === "ignored";
+  if (f === "dl:active") return isFollowed(e);
+  if (f === "dl:action") return actionNeeded(e) !== null;
+  if (f === "dl:done") return e.status === "sent" && e.dlState === "done";
+  if (f === "dl:removed") return e.status === "sent" && e.dlState === "removed";
   return e.status === f;
 }
 const PERIODS = [
@@ -68,7 +71,7 @@ function HistoryList() {
         matchState(e, status) &&
         (!module || e.module === module) &&
         e.createdAt >= since &&
-        (!q || [e.url, e.fileName, e.sourcePage, e.apiStatus, e.lastError].some((v) => v?.toLowerCase().includes(q))),
+        (!q || [e.url, e.fileName, e.sourcePage, entryNote(e), e.dlState].some((v) => v?.toLowerCase().includes(q))),
     );
   }, [list, status, module, period, query]);
 
@@ -121,7 +124,8 @@ function HistoryList() {
   const copy = (e: HistoryEntry) => run("copy", async () => (await navigator.clipboard.writeText(e.url), "Link copied"));
 
   const page = filtered.slice(0, shown);
-  const view = useDownloads(page); // live progress for the rows shown
+  const [s] = useSettings();
+  const view = useLive(page, s); // live progress for the rows shown
   if (!list) return <p class="dim">Loading…</p>;
   const allShownSelected = filtered.length > 0 && filtered.slice(0, shown).every((e) => selected.has(e.id));
 
@@ -201,17 +205,19 @@ function HistoryList() {
                   const b = stateBadge(e, view);
                   return <span class={`status ${b.cls}`}>{b.label}</span>;
                 })()}
+                <ActionFlag e={e} view={view} />
               </td>
               <td class="file">
                 <div class="ellipsis" title={e.url}>
                   {e.fileName ?? e.url}
                 </div>
-                <div class="dim small ellipsis" title={[e.apiStatus, e.lastError, e.sourcePage].filter(Boolean).join(" · ")}>
-                  {[e.origin !== "download" ? e.origin : null, e.incognito ? "InPrivate" : null, e.apiStatus ?? e.lastError, e.sourcePage]
+                <div class="dim small ellipsis" title={[entryNote(e), e.sourcePage].filter(Boolean).join(" · ")}>
+                  {[e.origin !== "download" ? e.origin : null, e.incognito ? "InPrivate" : null, entryNote(e), e.sourcePage]
                     .filter(Boolean)
                     .join(" · ")}
                 </div>
                 <Progress e={e} view={view} />
+                <UpdateLink e={e} />
               </td>
               <td>{e.module}</td>
               <td class="nowrap">{formatSize(e.size) ?? ""}</td>

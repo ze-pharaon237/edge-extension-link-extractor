@@ -64,21 +64,30 @@ export interface LinkPick {
 }
 export const PICKS_KEY = "linkPicks";
 
-/** Last GET /links answer, kept in storage.session (live progress for the pages) */
-export interface DownloadsView {
-  checkedAt: number;
-  error: string | null;
-  /** The download in progress, if any */
-  current: {
-    url: string;
-    name?: string;
-    size?: number | null;
-    done?: number;
-    speed?: number;
-    eta_s?: number | null;
-  } | null;
+/**
+ * Dead link fix (one at a time): the entry whose dead download waits for a new link.
+ * Set by "Update link"; a link captured from the entry's page is then used for it at once.
+ */
+export interface FixTarget {
+  entryId: string;
+  at: number;
 }
-export const DOWNLOADS_KEY = "downloads";
+export const FIX_TARGET_KEY = "fixTarget";
+
+/** Question "use this captured link for the dead download?" (one at a time, storage.session) */
+export interface PendingFix {
+  id: string;
+  /** The captured link, not in the history yet */
+  link: NewLink;
+  /** The dead entry it would replace */
+  entryId: string;
+  entryName: string;
+  askedAt: number;
+  expiresAt: number;
+}
+export const FIX_ASK_KEY = "pendingFix";
+export type FixChoice = "fix" | "new";
+
 export type PickAction = "send" | "open" | "cancel";
 
 export interface SendResult {
@@ -106,8 +115,12 @@ export interface MessageMap {
   "feed:sendAnyway": [{ id: string }, {}];
   "feed:clear": [{}, {}];
   "pick:apply": [{ id: string; urls: string[]; action: PickAction }, {}];
-  /** Asks for a GET /links now (pages showing progress, every few seconds) */
-  "downloads:poll": [{}, { followed: number }];
+  /** Reads the state of these entries in the downloader now (a page saw them change) */
+  "downloads:poll": [{ ids: string[] }, { followed: number }];
+  /** Dead links: wait for a new link for this entry (opens its page), stop waiting, answer the question */
+  "fix:start": [{ id: string }, { opened: boolean }];
+  "fix:cancel": [{}, {}];
+  "fix:answer": [{ id: string; choice: FixChoice }, {}];
 }
 
 export type MessageType = keyof MessageMap;

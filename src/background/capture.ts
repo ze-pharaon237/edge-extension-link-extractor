@@ -14,7 +14,8 @@ import { countCapture, updateBadge } from "./badge";
 import { flush } from "./delivery";
 import { ask } from "./ask";
 import { checkFilters } from "./filters";
-import { addLink, type NewLink } from "./history";
+import { addLink, isKnownUrl, type NewLink } from "./history";
+import { offerFix } from "./fix";
 import { notifyCancelled, notifyCaptured, notifyDuplicate, notifyInfo } from "./notify";
 import { afterCapture, recentClick, toastInTab, type TabPage } from "./tabs";
 
@@ -88,11 +89,16 @@ function decide(
 /**
  * Records a link and sends it. Shared by every way of capturing (downloads, menu, manual).
  * `force`: send even if the URL is already in the history ("Send anyway").
+ * A new link may first be used for a dead download (fix.ts), unless `noFix`.
  */
-export async function captureLink(link: NewLink, force = false, quiet = false): Promise<{ duplicate: boolean }> {
-  const { entry, duplicate } = await addLink(link, force);
+export async function captureLink(link: NewLink, force = false, quiet = false, noFix = false): Promise<{ duplicate: boolean }> {
   // Feedback in the module page that clicked, and close it if asked (module setting)
   const tab = link.origin === "download" && link.module !== "default" ? await recentClick(link.module) : null;
+  if (!noFix && !(!force && (await isKnownUrl(link.url))) && (await offerFix(link))) {
+    if (tab) afterCapture(tab, "link captured (for a dead download)", "ok").catch((e) => log.error("after-capture tab action failed:", e));
+    return { duplicate: false };
+  }
+  const { entry, duplicate } = await addLink(link, force);
   if (tab) {
     afterCapture(tab, duplicate ? "already captured, not sent again" : "link captured", duplicate ? "info" : "ok").catch((e) =>
       log.error("after-capture tab action failed:", e),
@@ -148,7 +154,8 @@ export async function sendManual(lines: string[], src: ManualSource = { origin: 
       incognito: src.incognito ?? false,
       origin: src.origin,
     };
-    const { duplicate } = await captureLink(link, false, !single);
+    // Several links: no dead link question (one fix at a time, one link at a time)
+    const { duplicate } = await captureLink(link, false, !single, !single);
     if (duplicate) result.duplicates++;
     else result.captured++;
   }

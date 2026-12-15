@@ -8,12 +8,16 @@ import { createLogger, type LogLevel } from "./log";
 
 const log = createLogger("settings");
 
-export const SETTINGS_VERSION = 1;
+export const SETTINGS_VERSION = 2;
+
+export const DEFAULT_DOWNLOADER_URL = "http://localhost:8787";
+/** Default URL of the old downloader (before v2): moved to the new default by the migration */
+const OLD_DOWNLOADER_URL = "http://localhost:7461";
 
 export type Theme = "dark" | "light" | "system";
 
 /** Kinds of events that can be shown (Windows notification and/or the extension's window) */
-export const NOTIFY_EVENTS = ["ask", "captured", "sent", "waiting", "rejected", "duplicate", "finished", "cancelled", "info"] as const;
+export const NOTIFY_EVENTS = ["ask", "captured", "sent", "waiting", "rejected", "duplicate", "finished", "action", "cancelled", "info"] as const;
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 
 export interface Settings {
@@ -50,8 +54,15 @@ export interface Settings {
   // Downloader
   downloader: {
     url: string;
+    /** Required by the downloader on /api/* (its Settings → API) */
     token: string;
     retrySeconds: number;
+    /** Sent with each link; 0 = the downloader's own setting */
+    connections: number;
+    parts: number;
+    /** Following the sent links: while the downloader works on them, and when stopped (paused, exists, error) */
+    trackSeconds: number;
+    trackStoppedSeconds: number;
   };
   // Filters (globs: * and ?)
   filters: {
@@ -75,8 +86,8 @@ export const DEFAULT_SETTINGS: Settings = {
   logLevel: "info",
   incognitoOnly: false,
   notify: {
-    system: { ask: false, captured: false, sent: false, waiting: false, rejected: false, duplicate: false, finished: false, cancelled: false, info: false },
-    window: { ask: true, captured: true, sent: true, waiting: true, rejected: true, duplicate: true, finished: true, cancelled: true, info: true },
+    system: { ask: false, captured: false, sent: false, waiting: false, rejected: false, duplicate: false, finished: false, action: false, cancelled: false, info: false },
+    window: { ask: true, captured: true, sent: true, waiting: true, rejected: true, duplicate: true, finished: true, action: true, cancelled: true, info: true },
     windowCloseSeconds: 8,
     windowFront: true,
     progress: true,
@@ -89,9 +100,13 @@ export const DEFAULT_SETTINGS: Settings = {
     onTimeout: "ignore",
   },
   downloader: {
-    url: "http://localhost:7461",
+    url: DEFAULT_DOWNLOADER_URL,
     token: "",
     retrySeconds: 30,
+    connections: 0,
+    parts: 0,
+    trackSeconds: 30,
+    trackStoppedSeconds: 300,
   },
   filters: {
     excludedFiles: [],
@@ -108,6 +123,10 @@ export const DEFAULT_SETTINGS: Settings = {
 // Limits shared by the options page (inputs) and the migration (clamping)
 export const LIMITS = {
   retrySeconds: { min: 30, max: 3600 }, // chrome.alarms: 30 s minimum
+  connections: { min: 0, max: 32 }, // downloader API limits
+  parts: { min: 0, max: 256 },
+  trackSeconds: { min: 30, max: 3600 },
+  trackStoppedSeconds: { min: 30, max: 86400 },
   maxEntries: { min: 10, max: 10000 },
   minSizeMB: { min: 0, max: 100000 },
   askTimeoutSeconds: { min: 10, max: 600 },
@@ -119,7 +138,16 @@ export const LOG_LEVELS: LogLevel[] = ["error", "warn", "info", "debug"];
 
 // Version steps: MIGRATIONS[n] turns a version-n object into version n+1.
 // Add one here each time SETTINGS_VERSION goes up.
-const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {};
+const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
+  // v2: new downloader API (port 8787). A custom URL is kept.
+  1: (s) => {
+    const d = s.downloader;
+    if (isObject(d) && d.url === OLD_DOWNLOADER_URL) {
+      d.url = DEFAULT_DOWNLOADER_URL;
+      log.info(`downloader URL: ${OLD_DOWNLOADER_URL} -> ${DEFAULT_DOWNLOADER_URL} (new downloader)`);
+    }
+  },
+};
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -184,6 +212,10 @@ export function migrateSettings(raw: unknown): Settings {
   s.ask.onTimeout = oneOf(s.ask.onTimeout, ["ignore", "capture", "cancel"], "ignore", "ask.onTimeout");
   s.notify.windowCloseSeconds = clamp(s.notify.windowCloseSeconds, LIMITS.windowCloseSeconds);
   s.downloader.retrySeconds = clamp(s.downloader.retrySeconds, LIMITS.retrySeconds);
+  s.downloader.connections = clamp(Math.round(s.downloader.connections), LIMITS.connections);
+  s.downloader.parts = clamp(Math.round(s.downloader.parts), LIMITS.parts);
+  s.downloader.trackSeconds = clamp(s.downloader.trackSeconds, LIMITS.trackSeconds);
+  s.downloader.trackStoppedSeconds = clamp(s.downloader.trackStoppedSeconds, LIMITS.trackStoppedSeconds);
   s.history.maxEntries = clamp(s.history.maxEntries, LIMITS.maxEntries);
   return s;
 }
