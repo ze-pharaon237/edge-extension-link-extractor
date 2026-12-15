@@ -1,8 +1,8 @@
 # NgBlays - Link Extractor
 
 Extension Microsoft Edge (Manifest V3, TypeScript) qui intercepte les téléchargements,
-récupère le lien direct et l'envoie au **downloader** local (`http://localhost:7461`) au
-lieu de laisser Edge télécharger.
+récupère le lien direct et l'envoie au **downloader** local (NgBlays - Downloader 0.7 ou
+plus récent, `http://localhost:8787`) au lieu de laisser Edge télécharger.
 
 ---
 
@@ -36,8 +36,9 @@ Ensuite :
 
 1. Dans les détails de l'extension : **Autoriser en mode InPrivate**.
 2. Épingler l'icône dans la barre d'outils (pratique pour la popup).
-3. Options → **Downloader** → **Grant** (sans cet accès, le navigateur bloque les appels
-   au downloader), puis **Test connection**.
+3. Options → **Downloader** : **Token** (jeton affiché dans Réglages → API du
+   downloader, obligatoire), **Grant** (sans cet accès, le navigateur bloque les appels au
+   downloader), puis **Test connection**.
 4. Options → **Modules → Datanodes** → **Grant** pour l'accès au site (clics
    automatiques, message dans la page, suivi des onglets).
 
@@ -68,6 +69,30 @@ nouveau.
   touchée. Encart en haut à gauche de la page : « Last action: … · il y a … ». Option
   pour fermer l'onglet après la capture.
 
+### Suivi dans le downloader
+Une fois envoyé, chaque lien affiche l'état que lui donne le downloader : `queued`,
+`probing`, `checking`, `downloading` (avec %), `verifying`, `moving`, `paused`, `exists`,
+`error`, `done`, puis `removed` s'il est retiré de sa liste. Les pages qui montrent des
+liens (popup, fenêtre, historique) suivent le downloader en direct (progression, vitesse,
+temps restant) ; sinon l'extension relit les liens suivis à intervalle réglable (Options →
+Downloader → Follow downloads : pendant le téléchargement, et pour ceux arrêtés).
+
+Le drapeau **⚑** signale ce qui se règle à la main dans le downloader : fichier déjà
+présent (`exists` : télécharger quand même, remplacer ou annuler, dans l'appli), pause,
+erreur disque. Le downloader décide lui-même pour les fichiers déjà présents.
+
+### Liens morts
+Un téléchargement arrêté sur une erreur de lien ou de réseau (un lien fetchio mort répond
+502) attend un nouveau lien, qui reprend le fichier là où il s'est arrêté (le downloader
+vérifie que c'est le même fichier) :
+- **Update link** (popup, fenêtre, historique) ouvre la page d'origine ; le prochain lien
+  capturé depuis cette page est utilisé directement.
+- Tout autre lien capturé pendant qu'un lien mort attend amène la question **Use this link
+  for a dead download?** (même délai et mêmes canaux que le mode Ask) ; sans réponse, il
+  part comme un nouveau téléchargement.
+- Une correction à la fois : pendant qu'une question est ouverte, les autres liens partent
+  normalement. Un envoi de plusieurs liens d'un coup ne pose pas la question.
+
 ### Retour visuel
 Options → **Notifications** : pour chaque notification, **Window** (petite fenêtre de
 l'extension, silencieuse, qui se ferme seule), **System** (notifications Windows) et
@@ -78,7 +103,8 @@ option pour garder la fenêtre ouverte jusqu'à la fin du téléchargement.
 ### Popup
 Interrupteur On/Off, état du downloader et liens en attente, questions en attente, site
 courant (exclure, inclure, module), envoi manuel (**Send** ou **Open in tabs**, ouverts
-un par un), 10 derniers liens (état dans le downloader, progression, copier, renvoyer,
+un par un), lien mort en attente, 10 derniers liens (état dans le downloader, ⚑,
+progression, Update link, copier, renvoyer,
 supprimer).
 
 ### Clic droit
@@ -101,13 +127,22 @@ export des réglages, Permissions.
 
 ## 5. Downloader
 
-Projet séparé ; l'extension n'en connaît que l'API :
-`GET /health` → `{ok: true}` ; `POST /links` `{urls: [...]}` → un résultat par lien
-(`added`, `already_queued`, `already_done`, `failed` = envoyé ; `invalid` = refusé).
-`GET /links` (file d'attente + téléchargement en cours) sert à suivre les liens envoyés :
-état, progression, « done » quand le lien sort de la file.
-Jeton facultatif : `Authorization: Bearer <token>`. Le downloader ne répond pas aux
-requêtes CORS préalables : l'accès au site (**Grant**) est indispensable.
+Projet séparé (appli Windows) ; l'extension n'utilise qu'une partie de son API (0.7) :
+
+| Route | Usage |
+|---|---|
+| `GET /api/health` → `{status: "ok"}` | santé, sans jeton |
+| `POST /api/downloads/batch` `{urls, connections?, parts?}` → `202 {ids}` | envoi ; un lien invalide refuse tout le lot (400), les liens sont alors renvoyés un par un (`POST /api/downloads`) |
+| `GET /api/downloads/{id}` (404 = retiré) | suivi par le service worker |
+| `POST /api/downloads/{id}/resume` `{url}` → 202 | nouveau lien pour un lien mort ; le résultat arrive par l'état |
+| `GET /api/downloads`, `GET /api/events?light=true` (SSE) | affichage en direct dans les pages |
+
+Toutes les routes sauf `/api/health` exigent `Authorization: Bearer <jeton>` ; le flux SSE,
+lu avec `EventSource` (qui ne sait pas envoyer d'en-tête), reçoit le jeton dans l'URL
+(`?token=`). Le flux n'envoie rien à la connexion : l'état de départ vient de
+`GET /api/downloads`, relu à chaque (re)connexion. Le downloader ne répond pas aux requêtes
+CORS préalables : l'accès au site (**Grant**) est indispensable. L'extension ne touche ni
+aux réglages du downloader, ni à ses téléchargements (sauf le nouveau lien d'un lien mort).
 
 ## 6. Développement
 
@@ -136,6 +171,9 @@ filtres, tout dans Docker ; jamais de contournement de captcha.
 
 ## 7. Limites connues
 
+- Un service worker MV3 ne garde pas de connexion ouverte : sans page de l'extension
+  ouverte, l'état des liens est relu toutes les 30 s au plus tôt (limite des alarmes).
+- Les liens envoyés à l'ancien downloader (avant la v2) ne sont plus suivis.
 - Deux onglets d'un même module qui cliquent en même temps : le téléchargement est
   rattaché au clic le plus récent.
 - Datanodes garde le fichier dans un cookie : les onglets sont ouverts un par un.

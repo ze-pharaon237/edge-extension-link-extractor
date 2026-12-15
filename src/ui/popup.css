@@ -96,25 +96,6 @@ ul.history button.icon {
   padding: 0 6px;
   line-height: 18px;
 }
-.status {
-  flex: none;
-  font-size: 10.5px;
-  padding: 0 5px;
-  border-radius: 3px;
-  border: 1px solid currentColor;
-}
-.st-sent {
-  color: var(--ok);
-}
-.st-pending {
-  color: var(--accent);
-}
-.st-bad {
-  color: var(--error);
-}
-.st-dim {
-  color: var(--text-dim);
-}
     
 section,
 li,

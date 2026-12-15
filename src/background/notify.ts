@@ -2,7 +2,7 @@
 // Options → Notifications: Windows notifications and/or the extension's window.
 // An id is reused as a link moves on (captured -> sent / waiting / rejected), so the
 // same notification or window line is updated instead of adding a new one.
-import type { HistoryEntry, NewLink } from "../shared/history";
+import { isDeadLink, type HistoryEntry, type NewLink } from "../shared/history";
 import { createLogger } from "../shared/log";
 import type { NotifyEvent } from "../shared/settings";
 import { loadSettings } from "../shared/storage";
@@ -98,9 +98,25 @@ export async function notifyOutcomes(outcomes: Outcome[]): Promise<void> {
   }
 }
 
-export async function notifyDownloaded(entry: HistoryEntry, state: "finished" | "failed" | "ignored"): Promise<void> {
-  const title = state === "finished" ? "Download finished" : state === "failed" ? "Download failed" : "Ignored by the downloader";
+export async function notifyDownloaded(entry: HistoryEntry, state: "done" | "removed"): Promise<void> {
+  const title = state === "done" ? "Download finished" : "Removed from the downloader";
   await emit("finished", `link:${entry.id}`, title, label(entry));
+}
+
+/** Something to do: choose in the downloader (file already there), fix a disk error, or give a new link */
+export async function notifyAction(entry: HistoryEntry): Promise<void> {
+  const [title, detail] =
+    entry.dlState === "exists"
+      ? ["File already there", `Choose in the downloader: download anyway, replace or cancel.${entry.dlNotice ? ` ${entry.dlNotice}` : ""}`]
+      : isDeadLink(entry)
+        ? ["Dead link", `${entry.dlError ?? "Link error"}. Update link: opens its page, the next link captured is used for it.`]
+        : ["Download stopped", `${entry.dlError ?? "Error"}. See the downloader.`];
+  await emit("action", `link:${entry.id}`, title, label(entry), { detail });
+}
+
+/** A dead download got its new link */
+export async function notifyFixed(entry: HistoryEntry): Promise<void> {
+  await emit("sent", `link:${entry.id}`, "Dead link updated", label(entry), { detail: "The downloader checks the new link and resumes." });
 }
 
 export async function notifyCancelled(name: string, why: string): Promise<void> {
@@ -116,6 +132,8 @@ export interface NotificationHandlers {
   sendAnyway: (link: NewLink) => Promise<void>;
   /** "Ask" questions (ids "ask:<downloadId>") */
   askChoice: (downloadId: number, choice: "capture" | "ignore" | "cancel", why: string) => Promise<void>;
+  /** "Use for the dead download?" question (ids "fix:<question id>") */
+  fixChoice: (id: string, choice: "fix" | "new", why: string) => Promise<void>;
 }
 
 let handlers: NotificationHandlers | null = null;
@@ -138,6 +156,7 @@ export function initNotifications(h: NotificationHandlers): void {
     }
   };
   const askId = (id: string) => (id.startsWith("ask:") ? Number(id.slice(4)) : null);
+  const fixId = (id: string) => (id.startsWith("fix:") ? id.slice(4) : null);
 
   chrome.notifications.onButtonClicked.addListener(async (id, button) => {
     log.debug(`notification ${id}: button ${button} clicked`);
@@ -146,6 +165,11 @@ export function initNotifications(h: NotificationHandlers): void {
     if (downloadId !== null) {
       const choice = button === 0 ? "capture" : "ignore";
       h.askChoice(downloadId, choice, "button").catch((e) => log.error("ask decision failed:", e));
+      return;
+    }
+    const fix = fixId(id);
+    if (fix !== null) {
+      h.fixChoice(fix, button === 0 ? "fix" : "new", "button").catch((e) => log.error("fix decision failed:", e));
       return;
     }
 
@@ -163,7 +187,7 @@ export function initNotifications(h: NotificationHandlers): void {
 
   // A click on the body of a question keeps it open: only the buttons decide
   chrome.notifications.onClicked.addListener((id) => {
-    if (askId(id) === null) chrome.notifications.clear(id);
+    if (askId(id) === null && fixId(id) === null) chrome.notifications.clear(id);
   });
 
   chrome.notifications.onClosed.addListener((id, byUser) => {
@@ -171,6 +195,12 @@ export function initNotifications(h: NotificationHandlers): void {
     if (downloadId !== null) {
       // Closed by the user = let Edge download; closed by us = already decided
       if (byUser) h.askChoice(downloadId, "ignore", "notification closed").catch((e) => log.error("ask decision failed:", e));
+      return;
+    }
+    const fix = fixId(id);
+    if (fix !== null) {
+      // Closed by the user = send the link as a new download
+      if (byUser) h.fixChoice(fix, "new", "notification closed").catch((e) => log.error("fix decision failed:", e));
       return;
     }
     void forget(id);

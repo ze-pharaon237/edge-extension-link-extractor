@@ -1,6 +1,6 @@
 // Sections of the options page. Each one gets the current settings and the update function.
 import { Field, NumberInput, Select, TextInput, Toggle } from "../ui/components";
-import { checkDownloaderUrl, LIMITS, LOG_LEVELS, type Settings, type Theme } from "../shared/settings";
+import { checkDownloaderUrl, DEFAULT_DOWNLOADER_URL, LIMITS, LOG_LEVELS, type Settings, type Theme } from "../shared/settings";
 import { createLogger, type LogLevel } from "../shared/log";
 import { watchHistory } from "../shared/history";
 import { ago } from "../shared/format";
@@ -78,17 +78,17 @@ export function GeneralSection({ s, update }: SectionProps) {
 export function DownloaderSection({ s, update }: SectionProps) {
   return (
     <>
-      <Field label="URL" help="Address of the downloader API.">
+      <Field label="URL" help="Address of the downloader API (NgBlays - Downloader 0.7 or later).">
         <TextInput
           type="url"
           wide
           value={s.downloader.url}
-          placeholder="http://localhost:7461"
+          placeholder={DEFAULT_DOWNLOADER_URL}
           validate={checkDownloaderUrl}
           onSave={(v) => update((x) => void (x.downloader.url = v.replace(/\/+$/, "")))}
         />
       </Field>
-      <Field label="Token" help="Optional. Sent as Authorization: Bearer <token>.">
+      <Field label="Token" help="Required: the token shown in the downloader's Settings → API. Sent as Authorization: Bearer <token>.">
         <TextInput type="password" value={s.downloader.token} onSave={(v) => update((x) => void (x.downloader.token = v))} />
       </Field>
       <Field label="Retry every" help="Pending links are sent again at this interval (30 s minimum).">
@@ -98,6 +98,36 @@ export function DownloaderSection({ s, update }: SectionProps) {
           unit="s"
           onSave={(v) => update((x) => void (x.downloader.retrySeconds = v))}
         />
+      </Field>
+      <Field label="Each download" help="Sent with each link. 0 = the downloader's own setting.">
+        <div class="row">
+          <NumberInput
+            value={s.downloader.connections}
+            {...LIMITS.connections}
+            unit="connections,"
+            onSave={(v) => update((x) => void (x.downloader.connections = v))}
+          />
+          <NumberInput value={s.downloader.parts} {...LIMITS.parts} unit="parts" onSave={(v) => update((x) => void (x.downloader.parts = v))} />
+        </div>
+      </Field>
+      <Field
+        label="Follow downloads"
+        help="How often the sent links are read in the downloader: while it works on them, and when they are stopped (paused, file already there, error), waiting for you. Pages showing links follow them live."
+      >
+        <div class="row">
+          <NumberInput
+            value={s.downloader.trackSeconds}
+            {...LIMITS.trackSeconds}
+            unit="s, stopped:"
+            onSave={(v) => update((x) => void (x.downloader.trackSeconds = v))}
+          />
+          <NumberInput
+            value={s.downloader.trackStoppedSeconds}
+            {...LIMITS.trackStoppedSeconds}
+            unit="s"
+            onSave={(v) => update((x) => void (x.downloader.trackStoppedSeconds = v))}
+          />
+        </div>
       </Field>
       <HostAccess
         patterns={[hostPattern(s.downloader.url)].filter((p): p is string => p !== null)}

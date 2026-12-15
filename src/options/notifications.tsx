@@ -30,8 +30,8 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     title: "Questions",
     rows: [
       {
-        label: "Capture this download?",
-        help: "Ask mode: Capture, Let Edge download or Cancel (a system notification only has room for the first two). The window comes in front.",
+        label: "Capture this download? · Use for a dead download?",
+        help: "Ask mode: Capture, Let Edge download or Cancel (a system notification only has room for the first two). Dead link: use the link just captured for the dead download, or send it as new. The window comes in front.",
         ...both("ask"),
       },
       {
@@ -64,7 +64,12 @@ const GROUPS: { title: string; rows: Row[] }[] = [
         system: null,
         page: null,
       },
-      { label: "Download finished", help: "Finished, failed or ignored by the downloader.", ...both("finished") },
+      { label: "Download finished", help: "Finished, or removed from the downloader's list.", ...both("finished") },
+      {
+        label: "Action needed",
+        help: "File already there (choose in the downloader), dead link (Update link), disk error. A ⚑ flag also marks these links in the lists.",
+        ...both("action"),
+      },
     ],
   },
   {
