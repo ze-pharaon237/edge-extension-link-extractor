@@ -1,6 +1,6 @@
 {
   "name": "ngblays-link-extractor",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "type": "module",
   "description": "NgBlays - Link Extractor: Edge extension that captures direct download links and sends them to the downloader.",
